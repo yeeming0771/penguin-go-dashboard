@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Penguin Go</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <img class="brand-icon" src="icon.svg" alt="" width="34" height="34" />
+        <div class="brand-text">
+          <h1>
+            <span data-label="title">Penguin Go 额度与签到中心</span>
+            <span class="live-pill" id="live-pill">
+              <span class="live-dot"></span>
+              <span id="live-text" data-label="liveStatus">实时同步中</span>
+            </span>
+          </h1>
+          <p data-label="subtitle">实时监控通用余额、Google 专用余额与今日消耗额度</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button type="button" class="btn btn-primary" id="header-checkin-btn">
+          <span aria-hidden="true">✦</span>
+          <span id="header-checkin-label" data-label="checkinBtn">每日签到</span>
+        </button>
+        <select class="select-sm" id="refresh-interval" aria-label="Auto-Refresh Interval">
+          <option value="5" data-label="interval5s">每 5 秒</option>
+          <option value="15" selected data-label="interval15s">每 15 秒</option>
+          <option value="30" data-label="interval30s">每 30 秒</option>
+          <option value="60" data-label="interval60s">每 60 秒</option>
+          <option value="0" data-label="intervalOff">仅手动刷新</option>
+        </select>
+        <button type="button" class="btn" id="refresh-btn">
+          <span aria-hidden="true">↻</span>
+          <span id="refresh-label" data-label="refreshNow">立即刷新</span>
+        </button>
+        <button type="button" class="btn" id="toggle-settings-btn">
+          <span aria-hidden="true">⚙</span>
+          <span data-label="settingsBtn">账号连接</span>
+        </button>
+        <a
+          class="btn"
+          href="https://go.penguin.ooo/"
+          target="_blank"
+          rel="noopener noreferrer"
+          data-label="openSiteBtn"
+        >
+          打开官网
+        </a>
+      </div>
+    </header>
+
+    <main class="container">
+      <div id="toast-banner" class="banner banner-success" role="status" hidden>
+        <span id="toast-message"></span>
+        <button type="button" class="btn" id="toast-close-btn">✕</button>
+      </div>
+
+      <!-- 4 Core KPI Cards -->
+      <section class="kpi-grid" aria-label="Penguin Go Core Metrics">
+        <!-- Card 1: General Balance -->
+        <article class="kpi-card">
+          <div class="kpi-header">
+            <span class="kpi-title" data-label="generalBalanceTitle">通用余额</span>
+            <span class="badge badge-blue" id="general-source-badge">PenguinHarness 实时接口</span>
+          </div>
+          <div class="kpi-value-wrap">
+            <div class="kpi-value" id="general-balance-value">¥—</div>
+            <div class="kpi-sub" id="general-balance-sub">可用于所有 Penguin Go 模型调用</div>
+          </div>
+          <div class="kpi-footer">
+            <span id="general-usd-equiv">约合 $—</span>
+            <a
+              class="btn"
+              href="https://go.penguin.ooo/"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-label="rechargeNow"
+            >
+              前往充值
+            </a>
+          </div>
+        </article>
+
+        <!-- Card 2: Google Dedicated Credit Balance -->
+        <article class="kpi-card kpi-card-highlight">
+          <div class="kpi-header">
+            <span class="kpi-title" data-label="googleBalanceTitle">Google 专用余额</span>
+            <span class="badge badge-muted" id="google-source-badge">待同步网页登录态</span>
+          </div>
+          <div class="kpi-value-wrap">
+            <div class="kpi-value kpi-value-google" id="google-balance-value">¥0.0000</div>
+            <div class="kpi-sub" data-label="googleBalanceHint">
+              仅限 Google 模型，永久有效。Google 请求优先使用专用余额，不足部分使用通用余额。
+            </div>
+          </div>
+          <div class="kpi-footer">
+            <span id="google-status-text">优先抵扣 Gemini 等模型</span>
+            <button type="button" class="btn" id="google-sync-btn" data-label="loginToSyncGoogle">
+              登录同步 Google 余额
+            </button>
+          </div>
+        </article>
+
+        <!-- Card 3: Today's Consumed Quota -->
+        <article class="kpi-card">
+          <div class="kpi-header">
+            <span class="kpi-title" data-label="todayConsumedTitle">今日消耗额度</span>
+            <span class="badge badge-amber" id="today-source-badge">实时统计</span>
+          </div>
+          <div class="kpi-value-wrap">
+            <div class="kpi-value kpi-value-amber" id="today-consumed-value">¥—</div>
+            <div class="kpi-sub" id="today-consumed-sub">今日请求 — 次 · Token —</div>
+          </div>
+          <div class="kpi-footer">
+            <span id="total-consumed-foot">累计总消耗 ¥—</span>
+            <span id="last7d-consumed-foot">近 7 日 ¥—</span>
+          </div>
+        </article>
+
+        <!-- Card 4: Daily Check-in Card -->
+        <article class="kpi-card kpi-card-highlight">
+          <div class="kpi-header">
+            <span class="kpi-title" data-label="dailyCheckinCardTitle">每日签到领额度</span>
+            <span class="badge badge-green" id="checkin-date-badge">—</span>
+          </div>
+          <div class="kpi-value-wrap">
+            <div class="kpi-value" id="checkin-status-headline" style="font-size: 22px">
+              每日免费领取额度
+            </div>
+            <div class="kpi-sub" id="checkin-reward-desc" data-label="dailyCheckinCardSub">
+              每日北京时间 00:00 刷新签到资格
+            </div>
+          </div>
+          <div class="kpi-footer">
+            <button type="button" class="btn btn-primary" id="card-checkin-btn" style="width: 100%">
+              <span aria-hidden="true">✦</span>
+              <span id="card-checkin-label" data-label="claimNow">立即签到</span>
+            </button>
+          </div>
+        </article>
+      </section>
+
+      <!-- Runtime Status Strip -->
+      <section class="summary-strip" aria-label="Runtime Info">
+        <div class="strip-item">
+          <span data-label="activeProviderKey">当前项目密钥</span>:
+          <strong id="strip-api-key">ep_…</strong>
+        </div>
+        <div class="strip-item">
+          <span data-label="defaultModel">当前默认模型</span>:
+          <strong id="strip-default-model">gemini-4-argon</strong>
+        </div>
+        <div class="strip-item">
+          <span data-label="pendingRequests">进行中请求</span>:
+          <strong id="strip-pending-req">0</strong>
+        </div>
+        <div class="strip-item">
+          <span data-label="lastUpdated">最后更新</span>:
+          <strong id="strip-updated-at">—</strong>
+        </div>
+      </section>
+
+      <!-- Main 2-Column Content -->
+      <div class="content-grid">
+        <!-- Left Column: Consumption & Model Breakdown -->
+        <section class="panel" aria-labelledby="breakdown-heading">
+          <div class="panel-header">
+            <h2 id="breakdown-heading" data-label="consumptionBreakdownTitle">
+              今日消耗构成与模型明细
+            </h2>
+            <span class="badge badge-blue" id="today-tokens-badge">0 Tokens</span>
+          </div>
+
+          <div>
+            <div class="section-label" data-label="costComposition">今日费用构成 (CNY)</div>
+            <div class="composition-box">
+              <div class="progress-bar" aria-hidden="true">
+                <div class="bar-segment seg-cache-read" id="bar-cache-read" style="width: 34%"></div>
+                <div
+                  class="bar-segment seg-cache-write"
+                  id="bar-cache-write"
+                  style="width: 33%"
+                ></div>
+                <div class="bar-segment seg-output" id="bar-output" style="width: 33%"></div>
+              </div>
+              <div class="legend-grid">
+                <div class="legend-item">
+                  <span class="legend-label">
+                    <span class="dot seg-cache-read"></span>
+                    <span data-label="cacheReadLabel">缓存读取 (Cache Read)</span>
+                  </span>
+                  <span class="legend-val" id="val-cache-read">¥0.0000 · 0</span>
+                </div>
+                <div class="legend-item">
+                  <span class="legend-label">
+                    <span class="dot seg-cache-write"></span>
+                    <span data-label="cacheWriteLabel">缓存写入 (Cache Write)</span>
+                  </span>
+                  <span class="legend-val" id="val-cache-write">¥0.0000 · 0</span>
+                </div>
+                <div class="legend-item">
+                  <span class="legend-label">
+                    <span class="dot seg-output"></span>
+                    <span data-label="outputLabel">输出生成 (Output)</span>
+                  </span>
+                  <span class="legend-val" id="val-output">¥0.0000 · 0</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <div class="section-label" data-label="modelTableTitle">Penguin Go 模型消耗明细</div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th data-label="colModel">模型名称</th>
+                    <th class="num" data-label="colRequests">请求次数</th>
+                    <th class="num" data-label="colCacheRead">缓存读取</th>
+                    <th class="num" data-label="colCacheWrite">缓存写入</th>
+                    <th class="num" data-label="colOutput">输出 Token</th>
+                    <th class="num" data-label="colCost">消耗额度</th>
+                  </tr>
+                </thead>
+                <tbody id="model-tbody">
+                  <tr>
+                    <td colspan="6" style="text-align: center; color: var(--fg-muted)">—</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div>
+            <div class="section-label" data-label="trend7dTitle">近 7 日每日消耗趋势</div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th data-label="colDate">日期</th>
+                    <th class="num" data-label="colRequests">请求次数</th>
+                    <th class="num" data-label="colTotalTokens">总 Token</th>
+                    <th class="num" data-label="colCost">消耗额度</th>
+                  </tr>
+                </thead>
+                <tbody id="daily-tbody">
+                  <tr>
+                    <td colspan="4" style="text-align: center; color: var(--fg-muted)">—</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- Right Column: Daily Check-in & Web Session Connection -->
+        <div style="display: grid; gap: 20px">
+          <section class="panel" aria-labelledby="checkin-heading">
+            <div class="panel-header">
+              <h2 id="checkin-heading" data-label="checkinCenterTitle">每日签到与奖励记录</h2>
+              <span class="badge badge-green" id="account-user-badge">Penguin Go</span>
+            </div>
+
+            <div class="checkin-hero">
+              <div class="checkin-hero-row">
+                <div class="checkin-meta">
+                  <div class="checkin-date" id="hero-checkin-date">北京时间 —</div>
+                  <div class="checkin-rule" id="hero-checkin-rule" data-label="rewardPreviewDefault">
+                    每日签到可免费领取通用额度或 Google 专用额度
+                  </div>
+                </div>
+                <button type="button" class="btn btn-primary" id="hero-checkin-btn">
+                  <span aria-hidden="true">✦</span>
+                  <span id="hero-checkin-label" data-label="claimNow">立即签到</span>
+                </button>
+              </div>
+              <div class="btn-row" id="checkin-assist-row">
+                <button
+                  type="button"
+                  class="btn"
+                  id="builtin-login-checkin-btn"
+                  data-label="loginAndCheckin"
+                >
+                  内置浏览器登录并签到
+                </button>
+                <button
+                  type="button"
+                  class="btn"
+                  id="import-cookies-btn"
+                  data-label="importBrowserCookies"
+                >
+                  从本机浏览器导入登录态
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <div class="section-label" data-label="checkinHistoryTitle">最近签到记录</div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th data-label="colDate">日期</th>
+                      <th class="num" data-label="generalBalanceTitle">通用余额</th>
+                      <th class="num" data-label="googleBalanceTitle">Google 专用余额</th>
+                      <th>状态</th>
+                    </tr>
+                  </thead>
+                  <tbody id="checkin-history-tbody">
+                    <tr>
+                      <td
+                        colspan="4"
+                        style="text-align: center; color: var(--fg-muted)"
+                        data-label="noCheckinRecords"
+                      >
+                        暂无本地签到记录，点击上方「每日签到」立即领取今日额度。
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel" id="connection-panel" aria-labelledby="connection-heading">
+            <div class="panel-header">
+              <h2 id="connection-heading" data-label="connectionTitle">
+                Penguin Go 网页会话与密钥配置
+              </h2>
+              <span class="badge badge-muted" id="auth-state-badge">默认项目密钥</span>
+            </div>
+            <p style="font-size: 12.5px; color: var(--fg-muted)" data-label="connectionDesc">
+              PenguinHarness 默认已通过项目 API Key 实时读取「通用余额」与「今日消耗」。连接
+              go.penguin.ooo 网页登录态后，可额外实时同步「Google 专用余额」并直接执行「每日签到」。
+            </p>
+
+            <div class="auth-method-card">
+              <h3 data-label="quickBrowserConnectTitle">方式一：通过内置浏览器一键登录（推荐）</h3>
+              <p data-label="quickBrowserConnectDesc">
+                在 PenguinHarness 内置浏览器中打开 go.penguin.ooo
+                并登录账号，面板将自动检测登录状态、提取会话并同步 Google 专用余额与签到状态。
+              </p>
+              <div class="btn-row">
+                <button
+                  type="button"
+                  class="btn btn-primary"
+                  id="open-builtin-browser-btn"
+                  data-label="openBuiltinBrowserBtn"
+                >
+                  在内置浏览器打开 go.penguin.ooo
+                </button>
+                <span
+                  id="browser-watch-status"
+                  style="font-size: 12px; color: var(--accent-fg)"
+                  hidden
+                  data-label="waitingBrowserLogin"
+                >
+                  正在监听内置浏览器登录状态…
+                </span>
+              </div>
+            </div>
+
+            <form class="auth-method-card" id="config-form">
+              <h3 data-label="cookieFormTitle">方式二：手动配置 Session Cookie 或 API Key</h3>
+              <div class="form-group">
+                <label for="cookie-input" data-label="cookieInputLabel">
+                  go.penguin.ooo Session Cookie（用于 Google 专用余额与每日签到）
+                </label>
+                <input
+                  type="password"
+                  id="cookie-input"
+                  class="input-text"
+                  autocomplete="off"
+                />
+              </div>
+              <div class="form-group">
+                <label for="apikey-input" data-label="apiKeyInputLabel">
+                  自定义 Penguin Go API Key（可选，留空则默认使用当前项目配置的 Key）
+                </label>
+                <input
+                  type="password"
+                  id="apikey-input"
+                  class="input-text"
+                  autocomplete="off"
+                />
+              </div>
+              <div class="btn-row">
+                <button
+                  type="submit"
+                  class="btn btn-primary"
+                  id="save-config-btn"
+                  data-label="saveConfigBtn"
+                >
+                  验证并保存配置
+                </button>
+                <button
+                  type="button"
+                  class="btn"
+                  id="clear-config-btn"
+                  data-label="clearConfigBtn"
+                >
+                  清除已存凭证
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      </div>
+    </main>
+
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

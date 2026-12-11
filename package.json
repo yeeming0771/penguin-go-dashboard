@@ -1,0 +1,23 @@
+{
+  "name": "@penguinharness/penguin-go-dashboard",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Real-time Penguin Go balance dashboard (General Balance, Google Dedicated Balance, Today's Consumed Quota) and Daily Check-in for PenguinHarness.",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "main": "./dist/index.js",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "workbenches",
+    "icon.svg",
+    "README.md"
+  ]
+}
