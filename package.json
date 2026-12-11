@@ -1,23 +1,26 @@
 {
   "name": "@penguinharness/penguin-go-dashboard",
   "version": "1.0.0",
-  "type": "module",
   "description": "Real-time Penguin Go balance dashboard (General Balance, Google Dedicated Balance, Today's Consumed Quota) and Daily Check-in for PenguinHarness.",
+  "keywords": [
+    "penguin-plugin",
+    "penguinharness",
+    "workbench",
+    "penguin-go"
+  ],
   "license": "Apache-2.0",
-  "engines": {
-    "node": ">=24"
+  "author": {
+    "name": "yeeming0771",
+    "url": "https://github.com/yeeming0771"
   },
-  "main": "./dist/index.js",
-  "exports": {
-    ".": {
-      "import": "./dist/index.js"
-    },
-    "./package.json": "./package.json"
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yeeming0771/penguin-go-dashboard.git"
   },
   "files": [
-    "dist",
-    "workbenches",
     "icon.svg",
+    "ifaces.json",
+    "workbenches",
     "README.md"
   ]
 }

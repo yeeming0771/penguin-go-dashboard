@@ -1,0 +1,49 @@
+{
+  "ifaces": {
+    "@penguinharness/penguin-go-dashboard#PenguinGoDashboardPlugin": {
+      "name": "PenguinGoDashboardPlugin",
+      "methods": {},
+      "slots": {}
+    }
+  },
+  "types": {},
+  "modules": {
+    "PenguinGoDashboardPlugin": {
+      "name": "PenguinGoDashboardPlugin",
+      "kind": "component",
+      "requires": {},
+      "provides": {
+        "PenguinGoDashboardPlugin": "@penguinharness/penguin-go-dashboard#PenguinGoDashboardPlugin"
+      },
+      "contributes": {
+        "PluginLibraryModule.cards": [
+          {
+            "id": "penguin-go-dashboard.card",
+            "title": "Penguin Go Balance & Check-in",
+            "titleZh": "Penguin Go 额度与每日签到",
+            "descriptionZh": "实时显示 Penguin Go 通用余额、Google 专用余额与今日消耗额度，支持内置浏览器一键同步登录态与每日签到。",
+            "shortDescription": "Real-time Penguin Go balances, today's quota usage & daily check-in.",
+            "shortDescriptionZh": "实时监控 Penguin Go 通用余额、Google 专用余额、今日消耗与每日签到。",
+            "category": "office-productivity",
+            "icon": "icon.svg",
+            "preinstall": true
+          }
+        ],
+        "PluginLibraryModule.workbenches": [
+          {
+            "id": "penguin-go-dashboard.workbench.penguin-go",
+            "name": "penguin-go",
+            "path": "workbenches/penguin-go"
+          }
+        ]
+      },
+      "children": []
+    }
+  },
+  "plugin": {
+    "modules": [
+      "PenguinGoDashboardPlugin"
+    ],
+    "replaces": []
+  }
+}
