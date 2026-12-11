@@ -107,9 +107,53 @@ function maskSecret(secret: string | undefined): string | null {
 }
 
 function normalizeCookieHeader(raw: string): string {
-  const trimmed = raw.trim().replace(/^cookie:\s*/i, "");
-  // If user pasted just the token value without '=' assume penguin session or pass as-is if it contains '='
-  return trimmed;
+  let text = raw.trim();
+  if (!text) return "";
+
+  // Unescape Windows cmd.exe caret escapes from "Copy as cURL (cmd)"
+  if (text.includes('^"') || text.includes("^&") || text.includes("^^") || text.includes("^%")) {
+    text = text.replace(/\^(.)/g, "$1");
+  }
+
+  // 1. PowerShell Invoke-WebRequest: New-Object System.Net.Cookie("name", "value", ...)
+  const psCookies: string[] = [];
+  const psRe = /System\.Net\.Cookie\(\s*["']([^"']+)["']\s*,\s*["']([^"']*)["']/gi;
+  let psMatch: RegExpExecArray | null;
+  while ((psMatch = psRe.exec(text)) !== null) {
+    psCookies.push(`${psMatch[1]}=${psMatch[2]}`);
+  }
+  if (psCookies.length > 0) {
+    return psCookies.join("; ");
+  }
+
+  // 2. cURL -b / --cookie or -H "Cookie: ..."
+  const curlB = /(?:^|\s)(?:-b|--cookie)\s+(['"])([\s\S]*?)\1/m.exec(text);
+  if (curlB && curlB[2].includes("=")) {
+    return curlB[2].trim();
+  }
+  const curlH = /(?:^|\s)(?:-H|--header)\s+(['"])cookie:\s*([\s\S]*?)\1/im.exec(text);
+  if (curlH && curlH[2].trim()) {
+    return curlH[2].trim();
+  }
+
+  // 3. JSON / fetch headers: "cookie": "..."
+  const jsonCookie = /["']cookie["']\s*:\s*(['"])([\s\S]*?)\1/i.exec(text);
+  if (jsonCookie && jsonCookie[2].trim()) {
+    return jsonCookie[2].trim();
+  }
+
+  // 4. Multi-line HTTP request headers containing a "Cookie: ..." line
+  const headerLine = /^cookie:\s*(.+)$/im.exec(text);
+  if (headerLine && headerLine[1].trim()) {
+    return headerLine[1].trim();
+  }
+
+  // 5. Standard Cookie header or bare token value
+  const stripped = text.replace(/^cookie:\s*/i, "").trim();
+  if (!stripped.includes("=")) {
+    return `relay_session=${stripped}; session=${stripped}`;
+  }
+  return stripped;
 }
 
 async function fetchJsonWithCookie(

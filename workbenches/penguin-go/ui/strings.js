@@ -89,9 +89,11 @@ const zh = {
   openBuiltinBrowserBtn: "在内置浏览器打开 go.penguin.ooo",
   waitingBrowserLogin: "正在监听内置浏览器登录状态，请在打开的标签页中完成登录…",
   browserConnectedMsg: "已从内置浏览器同步 Penguin Go 网页登录态！",
-  cookieFormTitle: "方式二：手动配置 Session Cookie 或 API Key",
-  cookieInputLabel: "go.penguin.ooo Session Cookie（用于 Google 专用余额与每日签到）",
-  cookiePlaceholder: "粘贴浏览器 Cookie，例如 session=... 或完整 Cookie 请求头",
+  cookieFormTitle: "方式二：粘贴 Session Cookie / cURL 或自定义 API Key",
+  cookieInputLabel:
+    "go.penguin.ooo Session Cookie 或「复制为 cURL」命令（用于 Google 专用余额与每日签到）",
+  cookiePlaceholder:
+    "可直接粘贴 Cookie 请求头，或在 F12 → 网络(Network) 右键请求「复制为 cURL」粘贴到此",
   apiKeyInputLabel: "自定义 Penguin Go API Key（可选，留空则默认使用当前项目配置的 Key）",
   apiKeyPlaceholder: "ep_...",
   saveConfigBtn: "验证并保存配置",
@@ -105,6 +107,30 @@ const zh = {
   interval60s: "每 60 秒",
   intervalOff: "仅手动刷新",
   noData: "暂无数据",
+
+  // Built-in Browser Modal
+  browserModalTitle: "Penguin Go 内置浏览器一键登录",
+  browserModalWaiting: "等待登录中…",
+  browserModalConnected: "已检测到登录，正在同步…",
+  browserModalHint:
+    "请在下方内置浏览器窗口中完成 Penguin Go 登录（支持验证码、密码、GitHub、观猹等）。登录成功后将自动提取会话、同步 Google 专用余额并关闭窗口。",
+  browserSyncNowBtn: "已登录，立即同步",
+  browserCloseBtn: "关闭窗口",
+  browserHomeBtn: "官网首页",
+  browserLoginPageBtn: "跳转登录页",
+  browserLoadingText: "正在启动 PenguinHarness 内置浏览器并加载登录页面…",
+
+  // Local Browser Import Modal
+  importModalTitle: "从本机浏览器导入 Penguin Go 登录态",
+  importModalIntro:
+    "正在检测本机安装的浏览器（Edge / Chrome / Firefox）及浏览器扩展，并尝试导入 go.penguin.ooo 与认证中心登录态…",
+  importRetryBtn: "重新扫描并尝试导入",
+  importSwitchBuiltinBtn: "改用内置浏览器窗口直接登录（推荐）",
+  importQuickPasteTitle: "免关闭浏览器：从已打开的网页快速粘贴（支持「复制为 cURL」或 Cookie）",
+  importQuickPasteSteps:
+    "若你的系统浏览器（如 Edge / Chrome）已登录 go.penguin.ooo 且未关闭：在网页按 F12 打开开发者工具 → 切到「网络 (Network)」→ 刷新页面后右键任意请求（如 session 或 balance）→ 选择「复制 (Copy) › 复制为 cURL」，直接粘贴到下方即可：",
+  importQuickPastePlaceholder: "在此粘贴「复制为 cURL」命令或 Cookie 请求头…",
+  importQuickPasteSubmit: "解析并导入登录态",
 };
 
 const en = {
@@ -205,6 +231,28 @@ const en = {
   interval60s: "Every 60s",
   intervalOff: "Manual Only",
   noData: "No data",
+
+  browserModalTitle: "Sign in to Penguin Go via Built-in Browser",
+  browserModalWaiting: "Waiting for sign-in…",
+  browserModalConnected: "Signed in! Syncing…",
+  browserModalHint:
+    "Sign in to Penguin Go in the built-in browser window below. Once signed in, your session and Google Dedicated Balance will be synced automatically.",
+  browserSyncNowBtn: "Signed In, Sync Now",
+  browserCloseBtn: "Close",
+  browserHomeBtn: "Home",
+  browserLoginPageBtn: "Sign-in Page",
+  browserLoadingText: "Starting PenguinHarness built-in browser and loading sign-in page…",
+
+  importModalTitle: "Import Penguin Go Login from Local Browser",
+  importModalIntro:
+    "Scanning installed local browsers (Edge / Chrome / Firefox) and browser extensions for go.penguin.ooo session cookies…",
+  importRetryBtn: "Rescan & Retry Import",
+  importSwitchBuiltinBtn: "Sign in via Built-in Browser Window Instead (Recommended)",
+  importQuickPasteTitle: "Without Closing Browser: Paste 'Copy as cURL' or Cookie Header",
+  importQuickPasteSteps:
+    "If go.penguin.ooo is already open in Edge/Chrome: press F12 -> Network -> right-click any /api/ request -> Copy -> Copy as cURL, and paste it below:",
+  importQuickPastePlaceholder: "Paste 'Copy as cURL' command or Cookie header here…",
+  importQuickPasteSubmit: "Parse & Import Session",
 };
 
 export const S = isZh ? zh : en;

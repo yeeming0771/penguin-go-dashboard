@@ -367,10 +367,10 @@
             </div>
 
             <form class="auth-method-card" id="config-form">
-              <h3 data-label="cookieFormTitle">方式二：手动配置 Session Cookie 或 API Key</h3>
+              <h3 data-label="cookieFormTitle">方式二：粘贴 Session Cookie / cURL 或自定义 API Key</h3>
               <div class="form-group">
                 <label for="cookie-input" data-label="cookieInputLabel">
-                  go.penguin.ooo Session Cookie（用于 Google 专用余额与每日签到）
+                  go.penguin.ooo Session Cookie 或「复制为 cURL」命令（用于 Google 专用余额与每日签到）
                 </label>
                 <input
                   type="password"
@@ -413,6 +413,185 @@
         </div>
       </div>
     </main>
+
+    <!-- Built-in Browser Login Modal -->
+    <div
+      id="browser-modal"
+      class="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="browser-modal-title"
+      hidden
+    >
+      <div class="modal-dialog modal-dialog-browser">
+        <div class="modal-header">
+          <div class="modal-title-row">
+            <h2 id="browser-modal-title" data-label="browserModalTitle">
+              Penguin Go 内置浏览器一键登录
+            </h2>
+            <span class="badge badge-amber" id="browser-modal-badge" data-label="browserModalWaiting">
+              等待登录中…
+            </span>
+          </div>
+          <div class="btn-row">
+            <button
+              type="button"
+              class="btn btn-primary"
+              id="browser-sync-now-btn"
+              data-label="browserSyncNowBtn"
+            >
+              已登录，立即同步
+            </button>
+            <button
+              type="button"
+              class="btn"
+              id="browser-modal-close-btn"
+              data-label="browserCloseBtn"
+            >
+              关闭窗口
+            </button>
+          </div>
+        </div>
+        <div class="modal-hint" id="browser-modal-hint" data-label="browserModalHint">
+          请在下方内置浏览器窗口中完成 Penguin Go 登录（支持验证码、密码、GitHub、观猹等）。登录成功后将自动提取会话、同步 Google 专用余额并关闭窗口。
+        </div>
+        <div class="browser-toolbar">
+          <button type="button" class="btn btn-icon" id="browser-back-btn" title="Back" aria-label="Back">
+            ←
+          </button>
+          <button
+            type="button"
+            class="btn btn-icon"
+            id="browser-forward-btn"
+            title="Forward"
+            aria-label="Forward"
+          >
+            →
+          </button>
+          <button
+            type="button"
+            class="btn btn-icon"
+            id="browser-reload-btn"
+            title="Reload"
+            aria-label="Reload"
+          >
+            ↻
+          </button>
+          <button
+            type="button"
+            class="btn"
+            id="browser-home-btn"
+            data-label="browserHomeBtn"
+          >
+            官网首页
+          </button>
+          <button
+            type="button"
+            class="btn"
+            id="browser-login-page-btn"
+            data-label="browserLoginPageBtn"
+          >
+            跳转登录页
+          </button>
+          <form id="browser-url-form" class="browser-url-form">
+            <input
+              type="text"
+              id="browser-modal-url"
+              class="input-text browser-url-input"
+              value="https://go.penguin.ooo/api/auth/oauth/login"
+              aria-label="Browser URL"
+              autocomplete="off"
+            />
+          </form>
+        </div>
+        <div id="browser-modal-viewport" class="browser-modal-viewport">
+          <div
+            class="browser-viewport-placeholder"
+            id="browser-viewport-placeholder"
+            data-label="browserLoadingText"
+          >
+            正在启动 PenguinHarness 内置浏览器并加载登录页面…
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Local Browser Cookie Import Modal -->
+    <div
+      id="import-modal"
+      class="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="import-modal-title"
+      hidden
+    >
+      <div class="modal-dialog modal-dialog-import">
+        <div class="modal-header">
+          <h2 id="import-modal-title" data-label="importModalTitle">
+            从本机浏览器导入 Penguin Go 登录态
+          </h2>
+          <button
+            type="button"
+            class="btn"
+            id="import-modal-close-btn"
+            data-label="browserCloseBtn"
+          >
+            关闭窗口
+          </button>
+        </div>
+        <div class="modal-body">
+          <p id="import-modal-intro" class="modal-desc" data-label="importModalIntro">
+            正在检测本机安装的浏览器（Edge / Chrome / Firefox）及浏览器扩展，并尝试导入 go.penguin.ooo 与认证中心登录态…
+          </p>
+          <div id="import-sources-list" class="import-sources-list"></div>
+          <div class="btn-row">
+            <button
+              type="button"
+              class="btn btn-primary"
+              id="import-switch-builtin-btn"
+              data-label="importSwitchBuiltinBtn"
+            >
+              改用内置浏览器窗口直接登录（推荐）
+            </button>
+            <button
+              type="button"
+              class="btn"
+              id="import-retry-btn"
+              data-label="importRetryBtn"
+            >
+              重新扫描并尝试导入
+            </button>
+          </div>
+
+          <div class="auth-method-card">
+            <h3 data-label="importQuickPasteTitle">
+              免关闭浏览器：从已打开的网页快速粘贴（支持「复制为 cURL」或 Cookie）
+            </h3>
+            <p data-label="importQuickPasteSteps">
+              若你的系统浏览器（如 Edge / Chrome）已登录 go.penguin.ooo 且未关闭：在网页按 F12 打开开发者工具 → 切到「网络 (Network)」→ 刷新页面后右键任意请求（如 session 或 balance）→ 选择「复制 (Copy) › 复制为 cURL」，直接粘贴到下方即可：
+            </p>
+            <form id="import-curl-form" class="form-group">
+              <textarea
+                id="import-curl-input"
+                class="input-textarea"
+                rows="4"
+                autocomplete="off"
+              ></textarea>
+              <div class="btn-row">
+                <button
+                  type="submit"
+                  class="btn btn-primary"
+                  id="import-curl-submit-btn"
+                  data-label="importQuickPasteSubmit"
+                >
+                  解析并导入登录态
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <script type="module" src="app.js"></script>
   </body>

@@ -10,6 +10,9 @@ for (const el of document.querySelectorAll("[data-label]")) {
 }
 $("cookie-input").placeholder = S.cookiePlaceholder;
 $("apikey-input").placeholder = S.apiKeyPlaceholder;
+if ($("import-curl-input")) {
+  $("import-curl-input").placeholder = S.importQuickPastePlaceholder;
+}
 
 const SDK_PATH = "../sdk/workbench.js";
 let sdk = null;
@@ -18,10 +21,17 @@ let projectId = "default_project";
 
 let refreshTimer = null;
 let browserWatchTimer = null;
+let browserLayoutRaf = 0;
 let isRefreshing = false;
 let isCheckingIn = false;
 let autoCheckinAfterBrowserLogin = false;
 let latestState = null;
+
+// Built-in browser modal state
+let isBrowserModalOpen = false;
+let activeBrowserTabId = null;
+let activePageEl = null;
+let activeWebviewEl = null;
 
 async function ensureSdk() {
   if (sdk) return;
@@ -123,61 +133,125 @@ $("toast-close-btn").onclick = () => {
   $("toast-banner").hidden = true;
 };
 
+function buildProbeScript(tabIdLiteral = '"direct"') {
+  return `
+    (async () => {
+      try {
+        if (!/^https:\\/\\/go\\.penguin\\.ooo\\b/i.test(location.href)) {
+          return { loggedIn: false, url: location.href, tabId: ${tabIdLiteral} };
+        }
+        const [sRes, bRes, shRes] = await Promise.all([
+          fetch("/api/session", { credentials: "same-origin", cache: "no-store" }),
+          fetch("/api/me/balance", { credentials: "same-origin", cache: "no-store" }),
+          fetch("/api/me/shell", { credentials: "same-origin", cache: "no-store" }),
+        ]);
+        const session = await sRes.json().catch(() => null);
+        if (!session || !session.user || !session.user.id) {
+          return { loggedIn: false, url: location.href, tabId: ${tabIdLiteral} };
+        }
+        const balance = await bRes.json().catch(() => ({}));
+        const shell = await shRes.json().catch(() => ({}));
+        return {
+          loggedIn: true,
+          url: location.href,
+          tabId: ${tabIdLiteral},
+          csrfToken: session.csrfToken,
+          snapshot: {
+            userId: session.user.id,
+            username: session.user.username,
+            avatarUrl: session.user.avatarUrl,
+            accountUnits: balance.accountUnits,
+            googleCreditUnits: balance.googleCreditUnits ?? "0",
+            todayCostUnits: balance.todayCostUnits,
+            settledCostUnits: balance.settledCostUnits,
+            pendingRequestCount: balance.pendingRequestCount ?? 0,
+            dailyCheckin: shell.dailyCheckin,
+          },
+        };
+      } catch (e) {
+        return { loggedIn: false, error: String(e) };
+      }
+    })()
+  `;
+}
+
 /**
- * Checks if any tab in PenguinHarness's built-in browser is currently on https://go.penguin.ooo.
- * If found and logged in, reads its live /api/session, /api/me/balance, /api/me/shell,
- * and attempts to extract its cookies via CDP so the server backend stays in sync.
+ * Checks if any tab in PenguinHarness's built-in browser (or the active modal webview)
+ * is currently logged in on https://go.penguin.ooo.
+ * Extracts live /api/session, /api/me/balance, /api/me/shell, and CDP cookies.
  */
 async function probeBuiltinBrowserPenguinGo() {
   try {
     await ensureSdk();
-    const { tabs } = await apiFetch(`${apiBase}/builtin-browser/tabs`);
-    if (!Array.isArray(tabs) || tabs.length === 0) return null;
-    const goTab = tabs.find(
-      (t) => typeof t.url === "string" && /^https:\/\/go\.penguin\.ooo\b/i.test(t.url),
-    );
-    if (!goTab) return null;
 
-    const probeScript = `
-      (async () => {
-        try {
-          const [sRes, bRes, shRes] = await Promise.all([
-            fetch("/api/session", { credentials: "same-origin", cache: "no-store" }),
-            fetch("/api/me/balance", { credentials: "same-origin", cache: "no-store" }),
-            fetch("/api/me/shell", { credentials: "same-origin", cache: "no-store" }),
-          ]);
-          const session = await sRes.json().catch(() => null);
-          if (!session || !session.user || !session.user.id) {
-            return { loggedIn: false, tabId: ${JSON.stringify(goTab.id)} };
-          }
-          const balance = await bRes.json().catch(() => ({}));
-          const shell = await shRes.json().catch(() => ({}));
-          return {
-            loggedIn: true,
-            tabId: ${JSON.stringify(goTab.id)},
-            csrfToken: session.csrfToken,
-            snapshot: {
-              userId: session.user.id,
-              username: session.user.username,
-              avatarUrl: session.user.avatarUrl,
-              accountUnits: balance.accountUnits,
-              googleCreditUnits: balance.googleCreditUnits ?? "0",
-              todayCostUnits: balance.todayCostUnits,
-              settledCostUnits: balance.settledCostUnits,
-              pendingRequestCount: balance.pendingRequestCount ?? 0,
-              dailyCheckin: shell.dailyCheckin,
-            },
-          };
-        } catch (e) {
-          return { loggedIn: false, error: String(e) };
+    // 1. Try direct webview execution if mounted and on go.penguin.ooo
+    if (activeWebviewEl && typeof activeWebviewEl.executeJavaScript === "function") {
+      try {
+        const currentUrl =
+          typeof activeWebviewEl.getURL === "function"
+            ? activeWebviewEl.getURL()
+            : activeWebviewEl.getAttribute("src") || "";
+        if (currentUrl && $("browser-modal-url") && document.activeElement !== $("browser-modal-url")) {
+          $("browser-modal-url").value = currentUrl;
         }
-      })()
-    `;
+        if (/^https:\/\/go\.penguin\.ooo\b/i.test(currentUrl)) {
+          const directRes = await activeWebviewEl.executeJavaScript(
+            buildProbeScript(JSON.stringify(activeBrowserTabId || "webview")),
+          );
+          if (directRes && directRes.loggedIn) {
+            let sessionCookie = undefined;
+            if (activeBrowserTabId) {
+              sessionCookie = await extractTabCookiesViaCdp(activeBrowserTabId);
+            }
+            return {
+              loggedIn: true,
+              tabId: activeBrowserTabId || "webview",
+              csrfToken: directRes.csrfToken,
+              snapshot: directRes.snapshot,
+              sessionCookie,
+            };
+          }
+        }
+      } catch {
+        // Fall through to REST API probe
+      }
+    }
+
+    // 2. Check tabs via PenguinHarness built-in browser API
+    const { tabs } = await apiFetch(`${apiBase}/builtin-browser/tabs`).catch(() => ({ tabs: [] }));
+    if (!Array.isArray(tabs) || tabs.length === 0) return null;
+
+    if (activeBrowserTabId) {
+      const tracked = tabs.find((t) => t.id === activeBrowserTabId);
+      if (
+        tracked?.url &&
+        $("browser-modal-url") &&
+        document.activeElement !== $("browser-modal-url")
+      ) {
+        $("browser-modal-url").value = tracked.url;
+      }
+    }
+
+    const goTab =
+      tabs.find(
+        (t) =>
+          t.id === activeBrowserTabId &&
+          typeof t.url === "string" &&
+          /^https:\/\/go\.penguin\.ooo\b/i.test(t.url),
+      ) ||
+      tabs.find(
+        (t) => typeof t.url === "string" && /^https:\/\/go\.penguin\.ooo\b/i.test(t.url),
+      );
+    if (!goTab) return null;
 
     const execRes = await apiFetch(
       `${apiBase}/builtin-browser/tabs/${encodeURIComponent(goTab.id)}/exec`,
       "POST",
-      { script: probeScript, noMonitor: true, timeoutMs: 8000 },
+      {
+        script: buildProbeScript(JSON.stringify(goTab.id)),
+        noMonitor: true,
+        timeoutMs: 8000,
+      },
     );
 
     const result = execRes?.result ?? execRes?.value ?? execRes;
@@ -185,24 +259,7 @@ async function probeBuiltinBrowserPenguinGo() {
       return { loggedIn: false, tabId: goTab.id };
     }
 
-    // Also try extracting cookies via CDP Network.getCookies so the server can call go.penguin.ooo directly
-    let sessionCookie = undefined;
-    try {
-      const cdpRes = await apiFetch(
-        `${apiBase}/builtin-browser/tabs/${encodeURIComponent(goTab.id)}/cdp`,
-        "POST",
-        {
-          method: "Network.getCookies",
-          params: { urls: ["https://go.penguin.ooo/"] },
-        },
-      );
-      const cookies = cdpRes?.result?.cookies;
-      if (Array.isArray(cookies) && cookies.length > 0) {
-        sessionCookie = cookies.map((c) => `${c.name}=${c.value}`).join("; ");
-      }
-    } catch {
-      // CDP cookie extraction is optional if browserSnapshot is already obtained
-    }
+    const sessionCookie = await extractTabCookiesViaCdp(goTab.id);
 
     return {
       loggedIn: true,
@@ -214,6 +271,30 @@ async function probeBuiltinBrowserPenguinGo() {
   } catch {
     return null;
   }
+}
+
+async function extractTabCookiesViaCdp(tabId) {
+  try {
+    const cdpRes = await apiFetch(
+      `${apiBase}/builtin-browser/tabs/${encodeURIComponent(tabId)}/cdp`,
+      "POST",
+      {
+        method: "Network.getCookies",
+        params: { urls: ["https://go.penguin.ooo/", "https://qying.site/"] },
+      },
+    );
+    const cookies = cdpRes?.result?.cookies;
+    if (Array.isArray(cookies) && cookies.length > 0) {
+      const goCookies = cookies.filter((c) =>
+        /penguin\.ooo$/i.test(String(c.domain || "").replace(/^\./, "")),
+      );
+      const chosen = goCookies.length > 0 ? goCookies : cookies;
+      return chosen.map((c) => `${c.name}=${c.value}`).join("; ");
+    }
+  } catch {
+    // Optional if browserSnapshot is already obtained
+  }
+  return undefined;
 }
 
 async function fetchLocalPenguinData(forceBalance = true) {
@@ -589,7 +670,6 @@ function scheduleNextRefresh() {
     return;
   }
   $("live-text").textContent = S.liveStatus;
-  // Accelerate polling to 3s while there are pending requests in flight
   const delayMs =
     (latestState?.upstream?.pendingRequestCount ?? 0) > 0
       ? Math.min(sec * 1000, 3000)
@@ -605,7 +685,7 @@ function scheduleNextRefresh() {
  * 1. If a logged-in go.penguin.ooo tab exists in the built-in browser, executes POST /api/me/daily-checkin
  *    directly in that tab with its CSRF token and syncs the result + updated balances.
  * 2. Otherwise calls POST ../api/checkin on our Workbench backend (which uses saved sessionCookie).
- * 3. If no web session is connected yet, guides the user and opens the built-in browser login watcher.
+ * 3. If no web session is connected yet, opens the built-in browser login modal and auto-checks in upon login.
  */
 async function handleDailyCheckin() {
   if (isCheckingIn) return;
@@ -620,7 +700,7 @@ async function handleDailyCheckin() {
   try {
     // Step 1: Check built-in browser tab first
     const probe = await probeBuiltinBrowserPenguinGo();
-    if (probe?.loggedIn && probe.tabId && probe.csrfToken) {
+    if (probe?.loggedIn && probe.csrfToken) {
       const checkinScript = `
         (async () => {
           const res = await fetch("/api/me/daily-checkin", {
@@ -636,20 +716,25 @@ async function handleDailyCheckin() {
           return { ok: res.ok, status: res.status, data };
         })()
       `;
-      const execRes = await apiFetch(
-        `${apiBase}/builtin-browser/tabs/${encodeURIComponent(probe.tabId)}/exec`,
-        "POST",
-        { script: checkinScript, noMonitor: true, timeoutMs: 10000 },
-      );
-      const outcome = execRes?.result ?? execRes?.value ?? execRes;
+      let outcome = null;
+      if (activeWebviewEl && typeof activeWebviewEl.executeJavaScript === "function") {
+        outcome = await activeWebviewEl.executeJavaScript(checkinScript).catch(() => null);
+      }
+      if (!outcome && probe.tabId && probe.tabId !== "webview") {
+        const execRes = await apiFetch(
+          `${apiBase}/builtin-browser/tabs/${encodeURIComponent(probe.tabId)}/exec`,
+          "POST",
+          { script: checkinScript, noMonitor: true, timeoutMs: 10000 },
+        );
+        outcome = execRes?.result ?? execRes?.value ?? execRes;
+      }
       if (outcome?.ok && outcome.data) {
         const state = await apiFetch("../api/checkin", "POST", {
           browserCheckin: outcome.data,
         });
         await syncAll(true);
         const r = state.checkinResult;
-        const rewardText = formatCheckinRewardToast(r);
-        showToast(rewardText, "success");
+        showToast(formatCheckinRewardToast(r), "success");
         return;
       }
     }
@@ -662,7 +747,7 @@ async function handleDailyCheckin() {
   } catch (err) {
     if (err.code === "web_session_required" || err.status === 401) {
       showToast(err.message, "attention");
-      $("connection-panel").scrollIntoView({ behavior: "smooth", block: "nearest" });
+      void openBuiltinBrowserAndWatch(true);
     } else {
       showToast(err.message || "签到失败", "danger");
     }
@@ -688,89 +773,402 @@ function formatCheckinRewardToast(r) {
 }
 
 /**
- * Opens https://go.penguin.ooo/ in PenguinHarness's built-in browser and polls until login completes.
+ * Resolves the host document where PenguinHarness's `<div data-testid="builtin-browser-layer">` lives,
+ * and ensures a visible `<div data-testid="builtin-browser-page"><webview>` is attached and positioned
+ * right over `#browser-modal-viewport`.
  */
-async function openBuiltinBrowserAndWatch(autoCheckin = false) {
+function getHostDocument() {
+  try {
+    if (window.parent && window.parent !== window && window.parent.document) {
+      return window.parent.document;
+    }
+  } catch {
+    // Cross-origin fallback
+  }
+  return document;
+}
+
+function ensureHostBrowserPage(initialUrl) {
+  const hostDoc = getHostDocument();
+  let layer = hostDoc.querySelector('[data-testid="builtin-browser-layer"]');
+
+  if (!layer) {
+    layer = hostDoc.createElement("div");
+    layer.id = "penguin-go-fallback-browser-layer";
+    layer.setAttribute("data-testid", "builtin-browser-layer");
+    layer.style.cssText =
+      "position:fixed;inset:0;pointer-events:none;z-index:2147483640;";
+    hostDoc.body.appendChild(layer);
+  } else {
+    layer.style.zIndex = "2147483640";
+    layer.style.pointerEvents = "none";
+  }
+
+  const pages = Array.from(layer.querySelectorAll('[data-testid="builtin-browser-page"]'));
+  let targetPage =
+    pages.find((p) => {
+      const wv = p.querySelector("webview");
+      const src = wv?.getAttribute("src") || "";
+      return /penguin\.ooo|qying\.site/i.test(src);
+    }) || pages[pages.length - 1] || null;
+
+  if (!targetPage) {
+    targetPage = hostDoc.createElement("div");
+    targetPage.setAttribute("data-testid", "builtin-browser-page");
+    targetPage.setAttribute("data-penguin-go-fallback", "1");
+    targetPage.style.cssText =
+      "position:fixed;left:-20000px;top:0;width:1024px;height:680px;pointer-events:none;overflow:hidden;background:#ffffff;";
+    const wv = hostDoc.createElement("webview");
+    wv.setAttribute("partition", "persist:penguin-browser");
+    wv.setAttribute("allowpopups", "true");
+    wv.setAttribute("src", initialUrl);
+    wv.style.cssText = "width:100%;height:100%;border:0;display:inline-flex;";
+    targetPage.appendChild(wv);
+    layer.appendChild(targetPage);
+  }
+
+  for (const p of pages) {
+    if (p !== targetPage) {
+      p.style.left = "-20000px";
+      p.style.top = "0px";
+      p.style.pointerEvents = "none";
+      p.style.zIndex = "auto";
+    }
+  }
+
+  activePageEl = targetPage;
+  activeWebviewEl = targetPage.querySelector("webview");
+  return { layer, page: targetPage, webview: activeWebviewEl };
+}
+
+function startBrowserViewportSyncLoop(initialUrl) {
+  cancelAnimationFrame(browserLayoutRaf);
+
+  const tick = () => {
+    if (!isBrowserModalOpen) return;
+    const viewport = $("browser-modal-viewport");
+    if (viewport) {
+      const { page, webview } = ensureHostBrowserPage(initialUrl);
+      const vpRect = viewport.getBoundingClientRect();
+      let offsetLeft = 0;
+      let offsetTop = 0;
+      try {
+        if (window.frameElement) {
+          const frameRect = window.frameElement.getBoundingClientRect();
+          offsetLeft = frameRect.left;
+          offsetTop = frameRect.top;
+        }
+      } catch {
+        // Ignore
+      }
+
+      const left = Math.round(offsetLeft + vpRect.left);
+      const top = Math.round(offsetTop + vpRect.top);
+      const width = Math.max(300, Math.round(vpRect.width));
+      const height = Math.max(220, Math.round(vpRect.height));
+
+      if (page) {
+        page.style.position = "fixed";
+        page.style.left = `${left}px`;
+        page.style.top = `${top}px`;
+        page.style.width = `${width}px`;
+        page.style.height = `${height}px`;
+        page.style.zIndex = "2147483641";
+        page.style.pointerEvents = "auto";
+        page.style.background = "#ffffff";
+        page.style.borderRadius = "0 0 12px 12px";
+        page.style.overflow = "hidden";
+        page.style.boxShadow = "none";
+      }
+      if (webview) {
+        webview.style.width = `${width}px`;
+        webview.style.height = `${height}px`;
+        webview.style.border = "0";
+      }
+    }
+    browserLayoutRaf = requestAnimationFrame(tick);
+  };
+
+  browserLayoutRaf = requestAnimationFrame(tick);
+}
+
+function parkHostBrowserPageOffscreen() {
+  cancelAnimationFrame(browserLayoutRaf);
+  browserLayoutRaf = 0;
+  try {
+    const hostDoc = getHostDocument();
+    const pages = hostDoc.querySelectorAll('[data-testid="builtin-browser-page"]');
+    for (const p of pages) {
+      p.style.left = "-20000px";
+      p.style.top = "0px";
+      p.style.pointerEvents = "none";
+      p.style.zIndex = "auto";
+    }
+  } catch {
+    // Ignore
+  }
+  if (activeBrowserTabId) {
+    void apiFetch(`${apiBase}/builtin-browser/tabs/on-screen`, "POST", {
+      tabId: null,
+    }).catch(() => {});
+  }
+}
+
+export function closeBuiltinBrowserModal() {
+  isBrowserModalOpen = false;
+  $("browser-modal").hidden = true;
+  $("browser-watch-status").hidden = true;
+  clearInterval(browserWatchTimer);
+  parkHostBrowserPageOffscreen();
+}
+
+async function navigateBuiltinBrowser(targetUrl) {
+  const url = String(targetUrl || "").trim();
+  if (!url) return;
+  $("browser-modal-url").value = url;
+
+  if (activeWebviewEl) {
+    try {
+      if (typeof activeWebviewEl.loadURL === "function") {
+        await activeWebviewEl.loadURL(url);
+        return;
+      }
+      activeWebviewEl.setAttribute("src", url);
+    } catch {
+      // Fall through to REST navigate
+    }
+  }
+  if (activeBrowserTabId) {
+    await apiFetch(
+      `${apiBase}/builtin-browser/tabs/${encodeURIComponent(activeBrowserTabId)}/navigate`,
+      "POST",
+      { url },
+    ).catch(() => {});
+  }
+}
+
+/**
+ * Opens the in-panel Built-in Browser Modal (`#browser-modal`), mounts and positions
+ * the Electron `<webview>` directly inside `#browser-modal-viewport`, and polls until
+ * Penguin Go login completes.
+ */
+async function openBuiltinBrowserAndWatch(
+  autoCheckin = false,
+  initialUrl = "https://go.penguin.ooo/api/auth/oauth/login",
+) {
   autoCheckinAfterBrowserLogin = autoCheckin;
+  $("import-modal").hidden = true;
+  $("browser-modal").hidden = false;
+  isBrowserModalOpen = true;
+
+  $("browser-modal-badge").textContent = S.browserModalWaiting;
+  $("browser-modal-badge").className = "badge badge-amber";
+  $("browser-modal-url").value = initialUrl;
+  $("browser-watch-status").hidden = false;
+
   try {
     await ensureSdk();
-    const { tabs } = await apiFetch(`${apiBase}/builtin-browser/tabs`).catch(() => ({ tabs: [] }));
+    const { tabs } = await apiFetch(`${apiBase}/builtin-browser/tabs`).catch(() => ({
+      tabs: [],
+    }));
     const existing = Array.isArray(tabs)
-      ? tabs.find((t) => typeof t.url === "string" && /^https:\/\/go\.penguin\.ooo\b/i.test(t.url))
+      ? tabs.find(
+          (t) =>
+            typeof t.url === "string" &&
+            /^https:\/\/(go\.penguin\.ooo|qying\.site)\b/i.test(t.url),
+        )
       : null;
 
     if (existing) {
+      activeBrowserTabId = existing.id;
       await apiFetch(
         `${apiBase}/builtin-browser/tabs/${encodeURIComponent(existing.id)}/activate`,
         "POST",
         {},
-      );
+      ).catch(() => {});
+      if (existing.url && existing.url !== "about:blank") {
+        $("browser-modal-url").value = existing.url;
+      } else {
+        await navigateBuiltinBrowser(initialUrl);
+      }
     } else {
-      await apiFetch(`${apiBase}/builtin-browser/tabs`, "POST", {
-        url: "https://go.penguin.ooo/",
+      const created = await apiFetch(`${apiBase}/builtin-browser/tabs`, "POST", {
+        url: initialUrl,
         activate: true,
-      });
+        projectId,
+      }).catch(() => null);
+      if (created?.tab?.id) {
+        activeBrowserTabId = created.tab.id;
+      }
     }
 
-    $("browser-watch-status").hidden = false;
-    showToast(S.waitingBrowserLogin, "attention");
+    if (activeBrowserTabId) {
+      void apiFetch(`${apiBase}/builtin-browser/tabs/on-screen`, "POST", {
+        tabId: activeBrowserTabId,
+      }).catch(() => {});
+    }
+
+    startBrowserViewportSyncLoop(initialUrl);
 
     clearInterval(browserWatchTimer);
     let attempts = 0;
     browserWatchTimer = setInterval(async () => {
-      attempts++;
-      if (attempts > 90) {
+      if (!isBrowserModalOpen) {
         clearInterval(browserWatchTimer);
-        $("browser-watch-status").hidden = true;
+        return;
+      }
+      attempts++;
+      if (attempts > 180) {
+        clearInterval(browserWatchTimer);
         return;
       }
       const probe = await probeBuiltinBrowserPenguinGo();
       if (probe?.loggedIn) {
         clearInterval(browserWatchTimer);
-        $("browser-watch-status").hidden = true;
+        $("browser-modal-badge").textContent = S.browserModalConnected;
+        $("browser-modal-badge").className = "badge badge-green";
         await syncAll(true);
+        closeBuiltinBrowserModal();
         showToast(S.browserConnectedMsg, "success");
         if (autoCheckinAfterBrowserLogin) {
           autoCheckinAfterBrowserLogin = false;
           await handleDailyCheckin();
         }
       }
-    }, 2500);
+    }, 1800);
   } catch (err) {
     showToast(err.message || "打开内置浏览器失败", "danger");
   }
 }
 
-async function importCookiesFromLocalBrowser() {
+/**
+ * Opens `#import-modal`, scans all local browsers + extensions, attempts importing
+ * cookies for `go.penguin.ooo`, `penguin.ooo`, and `qying.site`, and displays clear
+ * per-browser diagnostics plus 1-click fallback actions.
+ */
+async function openLocalBrowserImportModal() {
+  closeBuiltinBrowserModal();
+  $("import-modal").hidden = false;
+  await runLocalBrowserImportScan();
+}
+
+async function runLocalBrowserImportScan() {
+  const listEl = $("import-sources-list");
+  $("import-retry-btn").disabled = true;
+  listEl.innerHTML = `<div class="import-source-item"><div class="import-source-detail">${S.importModalIntro}</div></div>`;
+
   try {
     await ensureSdk();
-    const { sources } = await apiFetch(`${apiBase}/builtin-browser/import/sources`);
+    const { sources } = await apiFetch(`${apiBase}/builtin-browser/import/sources`).catch(
+      () => ({ sources: [] }),
+    );
+
     if (!Array.isArray(sources) || sources.length === 0) {
-      showToast("未检测到可导入的本机浏览器配置", "attention");
+      listEl.innerHTML = `<div class="import-source-item"><div class="import-source-head"><span>未检测到本机浏览器配置</span><span class="badge badge-muted">0</span></div><div class="import-source-detail">请点击下方「改用内置浏览器窗口直接登录（推荐）」或在下方粘贴 Cookie / cURL。</div></div>`;
       return;
     }
-    let importedCount = 0;
+
+    let totalImported = 0;
+    const itemNodes = [];
+
     for (const src of sources) {
-      if (!src.hasCookies) continue;
-      const res = await apiFetch(`${apiBase}/builtin-browser/import`, "POST", {
-        sourceId: src.id,
-        cookies: true,
-        domains: ["go.penguin.ooo", "penguin.ooo"],
+      const card = document.createElement("div");
+      card.className = "import-source-item";
+
+      const head = document.createElement("div");
+      head.className = "import-source-head";
+      const titleSpan = document.createElement("span");
+      titleSpan.textContent = `${src.browserName || src.browser} — ${src.profileLabel || src.profile || src.id}`;
+      const statusBadge = document.createElement("span");
+
+      const detail = document.createElement("div");
+      detail.className = "import-source-detail";
+
+      if (!src.hasCookies) {
+        statusBadge.className = "badge badge-muted";
+        statusBadge.textContent = "无 Cookie 数据库";
+        detail.textContent = "该浏览器配置下未找到 Cookie 存储文件。";
+      } else {
+        const targetDomains = ["go.penguin.ooo", "penguin.ooo", "qying.site"];
+        const [resProj, resGlobal] = await Promise.all([
+          apiFetch(`${apiBase}/builtin-browser/import`, "POST", {
+            sourceId: src.id,
+            cookies: true,
+            domains: targetDomains,
+            projectId,
+          }).catch(() => null),
+          apiFetch(`${apiBase}/builtin-browser/import`, "POST", {
+            sourceId: src.id,
+            cookies: true,
+            domains: targetDomains,
+          }).catch(() => null),
+        ]);
+
+        const res = resProj || resGlobal;
+        const imported = Math.max(
+          Number(resProj?.cookies?.imported || 0),
+          Number(resGlobal?.cookies?.imported || 0),
+        );
+        const notes = Array.isArray(res?.notes) ? res.notes : [];
+        const skips = Array.isArray(res?.cookies?.skips) ? res.cookies.skips : [];
+        const isBusy = notes.some((n) => n.code === "store_busy");
+        const hasAppBound = skips.some((s) => s.reason === "app_bound");
+
+        if (imported > 0) {
+          totalImported += imported;
+          statusBadge.className = "badge badge-green";
+          statusBadge.textContent = `已导入 ${imported} 条登录 Cookie`;
+          detail.textContent =
+            "已成功将 Cookie 导入 PenguinHarness 内置浏览器分区，正在验证会话状态…";
+        } else if (isBusy) {
+          statusBadge.className = "badge badge-amber";
+          statusBadge.textContent = "浏览器运行中，Cookie 库被锁定";
+          detail.textContent = `检测到 ${src.browserName || "该浏览器"} 正在后台或前台运行，Windows 独占锁定了其 Network/Cookies 文件（EBUSY）。你可以：① 点击下方「改用内置浏览器窗口直接登录（推荐）」；② 完全关闭 ${src.browserName || "该浏览器"} 后点击「重新扫描并尝试导入」；③ 免关闭浏览器，直接在下方粘贴「复制为 cURL」命令。`;
+        } else if (hasAppBound) {
+          statusBadge.className = "badge badge-amber";
+          statusBadge.textContent = "Windows App-Bound (v20) 加密保护";
+          detail.textContent = `${src.browserName || "该浏览器"} 使用了 Windows App-Bound Encryption (v20) 保护会话 Cookie，外部程序无法直接解密。请点击下方「改用内置浏览器窗口直接登录（推荐）」或在下方直接粘贴「复制为 cURL」命令。`;
+        } else {
+          statusBadge.className = "badge badge-muted";
+          statusBadge.textContent = "未找到登录态 Cookie";
+          detail.textContent =
+            "该浏览器配置中未找到 go.penguin.ooo 或 qying.site 的有效登录 Cookie。";
+        }
+      }
+
+      head.append(titleSpan, statusBadge);
+      card.append(head, detail);
+      itemNodes.push(card);
+    }
+
+    listEl.replaceChildren(...itemNodes);
+
+    if (totalImported > 0) {
+      // Ensure a go.penguin.ooo tab exists in the project partition and check if session is active
+      await apiFetch(`${apiBase}/builtin-browser/tabs`, "POST", {
+        url: "https://go.penguin.ooo/api/auth/oauth/login",
+        activate: true,
+        projectId,
       }).catch(() => null);
-      if (res?.cookies?.imported > 0) {
-        importedCount += res.cookies.imported;
+
+      const probe = await probeBuiltinBrowserPenguinGo();
+      if (probe?.loggedIn) {
+        $("import-modal").hidden = true;
+        await syncAll(true);
+        showToast(S.browserConnectedMsg, "success");
+      } else {
+        // OAuth cookie (qying.site) was imported; open the built-in browser modal to complete the OAuth redirect
+        $("import-modal").hidden = true;
+        await openBuiltinBrowserAndWatch(
+          true,
+          "https://go.penguin.ooo/api/auth/oauth/login",
+        );
       }
     }
-    if (importedCount > 0) {
-      await openBuiltinBrowserAndWatch(true);
-    } else {
-      showToast(
-        "本机浏览器 Cookie 数据库正被占用或未找到 go.penguin.ooo 登录态，请使用「在内置浏览器打开 go.penguin.ooo」直接登录。",
-        "attention",
-      );
-    }
   } catch (err) {
-    showToast(err.message || "导入浏览器登录态失败", "danger");
+    showToast(err.message || "扫描本机浏览器失败", "danger");
+  } finally {
+    $("import-retry-btn").disabled = false;
   }
 }
 
@@ -796,7 +1194,130 @@ $("google-sync-btn").onclick = () => {
 
 $("open-builtin-browser-btn").onclick = () => void openBuiltinBrowserAndWatch(false);
 $("builtin-login-checkin-btn").onclick = () => void openBuiltinBrowserAndWatch(true);
-$("import-cookies-btn").onclick = () => void importCookiesFromLocalBrowser();
+$("import-cookies-btn").onclick = () => void openLocalBrowserImportModal();
+
+// Built-in Browser Modal Toolbar Controls
+$("browser-modal-close-btn").onclick = () => closeBuiltinBrowserModal();
+$("browser-modal").onclick = (e) => {
+  if (e.target === $("browser-modal")) closeBuiltinBrowserModal();
+};
+
+$("browser-sync-now-btn").onclick = async () => {
+  $("browser-sync-now-btn").disabled = true;
+  try {
+    const probe = await probeBuiltinBrowserPenguinGo();
+    if (probe?.loggedIn) {
+      await syncAll(true);
+      closeBuiltinBrowserModal();
+      showToast(S.browserConnectedMsg, "success");
+      if (autoCheckinAfterBrowserLogin) {
+        autoCheckinAfterBrowserLogin = false;
+        await handleDailyCheckin();
+      }
+    } else {
+      await navigateBuiltinBrowser("https://go.penguin.ooo/");
+      showToast("尚未检测到登录态，请先在下方的网页中完成登录", "attention");
+    }
+  } finally {
+    $("browser-sync-now-btn").disabled = false;
+  }
+};
+
+$("browser-back-btn").onclick = () => {
+  try {
+    if (activeWebviewEl && typeof activeWebviewEl.goBack === "function") {
+      activeWebviewEl.goBack();
+      return;
+    }
+  } catch {}
+  if (activeBrowserTabId) {
+    void apiFetch(
+      `${apiBase}/builtin-browser/tabs/${encodeURIComponent(activeBrowserTabId)}/back`,
+      "POST",
+      {},
+    ).catch(() => {});
+  }
+};
+
+$("browser-forward-btn").onclick = () => {
+  try {
+    if (activeWebviewEl && typeof activeWebviewEl.goForward === "function") {
+      activeWebviewEl.goForward();
+      return;
+    }
+  } catch {}
+  if (activeBrowserTabId) {
+    void apiFetch(
+      `${apiBase}/builtin-browser/tabs/${encodeURIComponent(activeBrowserTabId)}/forward`,
+      "POST",
+      {},
+    ).catch(() => {});
+  }
+};
+
+$("browser-reload-btn").onclick = () => {
+  try {
+    if (activeWebviewEl && typeof activeWebviewEl.reload === "function") {
+      activeWebviewEl.reload();
+      return;
+    }
+  } catch {}
+  if (activeBrowserTabId) {
+    void apiFetch(
+      `${apiBase}/builtin-browser/tabs/${encodeURIComponent(activeBrowserTabId)}/reload`,
+      "POST",
+      {},
+    ).catch(() => {});
+  }
+};
+
+$("browser-home-btn").onclick = () => {
+  void navigateBuiltinBrowser("https://go.penguin.ooo/");
+};
+
+$("browser-login-page-btn").onclick = () => {
+  void navigateBuiltinBrowser("https://go.penguin.ooo/api/auth/oauth/login");
+};
+
+$("browser-url-form").onsubmit = (e) => {
+  e.preventDefault();
+  let raw = $("browser-modal-url").value.trim();
+  if (!raw) return;
+  if (!/^https?:\/\//i.test(raw)) raw = "https://" + raw;
+  void navigateBuiltinBrowser(raw);
+};
+
+// Local Browser Import Modal Controls
+$("import-modal-close-btn").onclick = () => {
+  $("import-modal").hidden = true;
+};
+$("import-modal").onclick = (e) => {
+  if (e.target === $("import-modal")) $("import-modal").hidden = true;
+};
+$("import-retry-btn").onclick = () => void runLocalBrowserImportScan();
+$("import-switch-builtin-btn").onclick = () => {
+  $("import-modal").hidden = true;
+  void openBuiltinBrowserAndWatch(true);
+};
+
+$("import-curl-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const rawInput = $("import-curl-input").value.trim();
+  if (!rawInput) return;
+
+  $("import-curl-submit-btn").disabled = true;
+  try {
+    await apiFetch("../api/config", "POST", { sessionCookie: rawInput });
+    $("import-curl-input").value = "";
+    $("import-modal").hidden = true;
+    showToast(S.configSavedMsg, "success");
+    await syncAll(true);
+  } catch (err) {
+    showToast(err.message, "danger");
+  } finally {
+    $("import-curl-submit-btn").disabled = false;
+  }
+};
 
 $("config-form").onsubmit = async (e) => {
   e.preventDefault();
@@ -831,6 +1352,15 @@ $("clear-config-btn").onclick = async () => {
   }
 };
 
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    if (isBrowserModalOpen) closeBuiltinBrowserModal();
+    if (!$("import-modal").hidden) $("import-modal").hidden = true;
+  }
+});
+
+window.addEventListener("pagehide", () => parkHostBrowserPageOffscreen());
+window.addEventListener("beforeunload", () => parkHostBrowserPageOffscreen());
 window.addEventListener("focus", () => void syncAll(false));
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) void syncAll(false);
