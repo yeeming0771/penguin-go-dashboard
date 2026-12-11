@@ -1,9 +1,9 @@
 {
   "name": "penguin-go-workbench",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "type": "module",
   "penguin": {
-    "version": "2026.12.11.3",
+    "version": "2026.12.11.4",
     "icon": "ui/icon.svg",
     "appCenter": {
       "show": true,
