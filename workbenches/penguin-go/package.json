@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "type": "module",
   "penguin": {
-    "version": "2026.12.11.1",
+    "version": "2026.12.11.2",
     "icon": "ui/icon.svg",
     "appCenter": {
       "show": true,

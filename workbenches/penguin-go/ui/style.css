@@ -253,6 +253,7 @@ button, select, input, a.btn {
   margin: 0 auto;
   padding: clamp(16px, 2.5vw, 28px);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 20px;
 }
 
@@ -294,7 +295,7 @@ button, select, input, a.btn {
 /* KPI Grid */
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
   gap: 16px;
 }
 
@@ -435,9 +436,14 @@ button, select, input, a.btn {
 /* Two-Column Content Grid */
 .content-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
   gap: 20px;
   align-items: start;
+}
+
+.content-grid > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .panel {
@@ -446,8 +452,16 @@ button, select, input, a.btn {
   border-radius: 10px;
   padding: 20px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.panel > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .panel[hidden] {
@@ -461,6 +475,7 @@ button, select, input, a.btn {
   gap: 12px;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--border-muted);
+  flex-wrap: wrap;
 }
 
 .panel-header h2 {
@@ -483,7 +498,9 @@ button, select, input, a.btn {
   border-radius: 8px;
   padding: 14px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
+  min-width: 0;
 }
 
 .progress-bar {
@@ -511,7 +528,7 @@ button, select, input, a.btn {
 
 .legend-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
   gap: 10px;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
@@ -521,6 +538,7 @@ button, select, input, a.btn {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
 }
 
 .legend-label {
@@ -544,6 +562,9 @@ button, select, input, a.btn {
 
 /* Tables */
 .table-wrap {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   overflow-x: auto;
   border: 1px solid var(--border-muted);
   border-radius: 8px;
@@ -557,7 +578,7 @@ table {
 }
 
 th, td {
-  padding: 9px 12px;
+  padding: 8px 10px;
   text-align: left;
   border-bottom: 1px solid var(--border-muted);
   white-space: nowrap;
@@ -585,7 +606,9 @@ tr:last-child td {
   border-radius: 8px;
   padding: 16px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
+  min-width: 0;
 }
 
 .checkin-hero-row {
@@ -598,7 +621,9 @@ tr:last-child td {
 
 .checkin-meta {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
+  min-width: 0;
 }
 
 .checkin-date {
@@ -619,7 +644,9 @@ tr:last-child td {
   border-radius: 8px;
   padding: 14px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
+  min-width: 0;
 }
 
 .auth-method-card h3 {
@@ -634,7 +661,9 @@ tr:last-child td {
 
 .form-group {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 5px;
+  min-width: 0;
 }
 
 .form-group label {
@@ -668,20 +697,17 @@ tr:last-child td {
   flex-wrap: wrap;
 }
 
-@media (max-width: 1080px) {
-  .kpi-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+@media (max-width: 1120px) {
   .content-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
 @media (max-width: 600px) {
   .kpi-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .legend-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
