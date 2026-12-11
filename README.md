@@ -1,21 +1,133 @@
 # Penguin Go 额度与每日签到插件 (`@penguinharness/penguin-go-dashboard`)
 
-为 PenguinHarness 提供实时显示 **Penguin Go** 账户余额与消耗详情的工作台（Workbench）插件，支持：
+为 **PenguinHarness** 提供实时监控 **Penguin Go** 账户余额、消耗明细与每日签到的工作台（Workbench）插件。
 
-1. **通用余额（General Balance）实时显示**：
-   - 自动通过当前项目已配置的 `[providers.penguin-go]` 密钥调用本地余额接口（`/api/projects/<project>/models/balance?provider=penguin-go&force=1`）或上游 `/api/me/balance`（`accountUnits / 1e12`），实时展示人民币余额与折合美元金额。
-2. **Google 专用余额（Google Dedicated Balance）实时显示**：
-   - 连接 `https://go.penguin.ooo` 网页会话后实时读取 `googleCreditUnits / 1e12`，展示永久有效、优先抵扣 Google 模型的专用额度。
-3. **今日消耗额度（Today's Consumed Quota）与明细分析**：
-   - 实时汇总今日消耗金额（CNY）、今日请求数、今日 Token 总量，以及缓存读取（Cache Read）、缓存写入（Cache Write）、输出生成（Output）三部分费用占比、分模型明细与近 7 日消耗趋势。
-4. **每日签到（Daily Check-in）按钮**：
-   - 顶部工具栏、Google 专用余额卡片及签到中心均提供一键「每日签到」按钮。
-   - 支持通过 **PenguinHarness 内置浏览器** 一键打开 `https://go.penguin.ooo` 登录并自动提取会话 Cookie 完成签到（调用 `POST /api/me/daily-checkin` 并附带 `x-csrf-token`），或在面板中直接配置 `go.penguin.ooo` Session Cookie。
+---
+
+## 功能特性
+
+1. **通用余额（General Balance）实时显示**
+   - 自动复用当前项目已配置的 `penguin-go` 模型密钥或网页登录态，实时展示人民币余额（精确到小数点后 4 位）及折合美元金额，并提供一键跳转充值入口。
+2. **Google 专用余额（Google Dedicated Balance）实时显示**
+   - 连接 `go.penguin.ooo` 网页会话后实时同步 `googleCreditUnits`，直观展示仅限 Google 模型使用、永久有效且优先抵扣的专用额度。
+3. **今日消耗额度（Today's Consumed Quota）与多维明细**
+   - 实时统计北京时间今日 00:00 起的消耗金额（CNY）、请求次数、Token 总量、近 7 日消耗及累计总消耗。
+   - 提供今日费用构成可视化进度条（缓存读取 `Cache Read` / 缓存写入 `Cache Write` / 输出生成 `Output`）、分模型消耗明细表与近 7 日每日消耗趋势表。
+4. **每日签到（Daily Check-in）与奖励记录**
+   - 在顶部工具栏、Google 专用余额卡片及右侧签到中心均提供一键 **「每日签到」** 按钮（每日北京时间 `00:00` 刷新资格），签到成功后自动刷新通用余额与 Google 专用余额，并保存最近签到历史。
+
+---
+
+## 安装说明
+
+### 1. 安装插件到 PenguinHarness 服务端
+
+#### 方式一：直接通过 GitHub 仓库地址安装（推荐）
+
+在 PenguinHarness 终端或系统命令行中运行：
+
+```bash
+penguin plugin install https://github.com/yeeming0771/penguin-go-dashboard
+```
+
+#### 方式二：克隆源码到本地安装
+
+```bash
+git clone https://github.com/yeeming0771/penguin-go-dashboard.git
+cd penguin-go-dashboard
+penguin plugin install .
+```
+
+> 若此前已安装过旧版本，可添加 `--overwrite` 参数覆盖更新：
+> ```bash
+> penguin plugin install --overwrite .
+> ```
+
+#### 查看已安装插件状态
+
+```bash
+penguin plugin list
+```
+
+---
+
+### 2. 为智能体（Agent）启用工作台面板
+
+插件安装到服务端插件库后，可通过以下任一方式挂载到智能体：
+
+- **图形界面启用**：打开 PenguinHarness 的 **插件（Plugins）** 页面，找到 **「Penguin Go 额度与每日签到」**，点击 **「安装到智能体（Install on Agent）」** 并选择目标智能体（如 `default_agent`）。
+- **命令行启用**（在 PenguinHarness 会话内执行）：
+  ```bash
+  curl -X POST -H "Authorization: Bearer $PENGUIN_API_TOKEN" \
+    -H "Content-Type: application/json" \
+    -d '{"names":["penguin-go-dashboard"]}' \
+    "$PENGUIN_API_URL/api/projects/$PENGUIN_PROJECT_ID/agents/default_agent/plugins"
+  ```
+
+---
+
+## 使用说明
+
+### 1. 打开面板
+
+在 PenguinHarness 界面左侧边栏的 **「应用中心」** 或 **「应用 -> Penguin Go 额度面板」** 点击即可打开监控面板。
+
+### 2. 查看通用余额与今日消耗（零配置开箱即用）
+
+- 只要当前 PenguinHarness 项目已配置 Penguin Go 模型，打开面板后无需额外配置即可自动读取项目的 `penguin-go` 密钥，实时展示：
+  - **通用余额**与折合美元金额
+  - **今日消耗额度**、今日请求次数与今日 Token 总量
+  - **今日费用构成**（缓存读取、缓存写入、输出生成）
+  - **Penguin Go 模型消耗明细**与**近 7 日每日消耗趋势**
+
+### 3. 连接网页登录态（同步 Google 专用余额 & 每日签到）
+
+由于 Penguin Go 的 **Google 专用余额**（`/api/me/balance`）与 **每日签到**（`POST /api/me/daily-checkin`）需要 `go.penguin.ooo` 的网页登录会话，插件提供三种便捷连接方式：
+
+1. **方式一：通过内置浏览器一键登录（推荐）**
+   - 点击面板右侧的 **「在内置浏览器打开 go.penguin.ooo」** 或 **「内置浏览器登录并签到」** 按钮。
+   - 在自动打开的 PenguinHarness 内置浏览器标签页中完成 `go.penguin.ooo` 账号登录。
+   - 面板后台每 2.5 秒自动探测一次内置浏览器登录状态；登录成功后会自动提取会话、同步 **Google 专用余额**，并在点击签到时自动完成签到。
+2. **方式二：从本机浏览器导入登录态**
+   - 若你已在本机 Edge 或 Chrome 浏览器中登录过 `go.penguin.ooo`，先关闭对应浏览器（释放 Cookie 数据库文件锁），然后点击面板中的 **「从本机浏览器导入登录态」** 即可一键导入。
+3. **方式三：手动粘贴 Session Cookie 或 API Key**
+   - 在面板右下角「Penguin Go 网页会话与密钥配置」表单中：
+     - **Session Cookie**：从浏览器开发者工具（F12 -> Network -> `go.penguin.ooo` 请求头）复制 `Cookie` 内容并粘贴，点击 **「验证并保存配置」**，即可长期在服务端后台自动同步 Google 专用余额与执行每日签到。
+     - **自定义 API Key（可选）**：如需监控其他 Penguin Go 密钥的通用余额，可填入 `ep_...` 格式的 API Key；留空则默认使用当前项目配置的密钥。
+   - 点击 **「清除已存凭证」** 可随时移除手动保存的 Cookie 或 API Key。
+
+### 4. 执行每日签到
+
+- 连接网页会话后，点击顶部导航栏、Google 专用余额卡片或签到中心的 **「每日签到 / 立即签到」** 按钮即可领取当日额度。
+- 签到成功后，按钮状态会更新为 **「今日已签到 ✓」**，底部表格会记录本次领取的通用额度与 Google 专用额度，并立即刷新顶部余额卡片。
+- 每日签到资格于 **北京时间（UTC+8）00:00** 自动重置。
+
+### 5. 调整实时刷新频率
+
+- 在顶部工具栏右上角的下拉菜单中可随时切换自动刷新周期：**每 5 秒 / 每 15 秒（默认） / 每 30 秒 / 每 60 秒 / 仅手动刷新**。
+- 当面板检测到当前账号有正在进行的模型请求（`pendingRequestCount > 0`）时，会自动将刷新间隔提速至 **3 秒**，请求结束后恢复设定频率。
+- 也可随时点击 **「↻ 立即刷新」** 按钮手动强制拉取最新余额。
+
+---
 
 ## 目录结构
 
-- `package.json` / `src/index.ts` / `dist/index.js`：PenguinHarness 插件包清单与入口
-- `workbenches/penguin-go/`：Workbench 核心实现（已同步部署并热加载至 `agents/default_agent/agent_state/workbenches/penguin-go/`）
-  - `package.json`：Workbench 模块与标签页声明（`penguin-go.main`）
-  - `index.ts`：Workbench 服务端处理器（提供 `/state`、`/sync`、`/config`、`/checkin` 接口及 `1e12` picoyuan 精度换算）
-  - `ui/index.html`、`ui/style.css`、`ui/app.js`、`ui/strings.js`、`ui/icon.svg`：自适应亮色/纯黑暗色主题的前端实时监控面板
+```text
+.
+├── package.json                      # 插件包元数据与发布清单
+├── ifaces.json                       # PenguinHarness 插件接口与组件贡献表
+├── src/
+│   └── index.ts                      # 插件入口组件声明
+├── icon.svg                          # 插件图标
+├── README.md                         # 安装与使用说明文档
+└── workbenches/
+    └── penguin-go/                   # Penguin Go 额度面板 Workbench
+        ├── package.json              # Workbench 模块与会话标签页声明
+        ├── index.ts                  # Workbench 后端服务（状态持久化、1e12 精度换算、签到代理）
+        └── ui/
+            ├── index.html            # 面板页面结构
+            ├── style.css             # 响应式亮色/纯黑暗色双主题样式
+            ├── app.js                # 实时轮询、内置浏览器探针与交互逻辑
+            ├── strings.js            # 中英文双语文案
+            └── icon.svg              # 工作台图标
+```
