@@ -306,6 +306,29 @@
                   <span id="hero-checkin-label" data-label="claimNow">立即签到</span>
                 </button>
               </div>
+              <div class="auto-checkin-bar" id="auto-checkin-bar">
+                <div class="auto-checkin-info">
+                  <div class="auto-checkin-title-row">
+                    <span class="auto-checkin-title" data-label="autoCheckinTitle">自动每日签到</span>
+                    <span class="badge badge-green" id="auto-checkin-badge" data-label="autoCheckinOnBadge">
+                      已开启
+                    </span>
+                  </div>
+                  <div class="auto-checkin-desc" id="auto-checkin-desc" data-label="autoCheckinOnDesc">
+                    每日北京时间 00:00 后，服务端后台与面板将自动检测并完成签到
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  class="btn"
+                  id="auto-checkin-toggle-btn"
+                  role="switch"
+                  aria-checked="true"
+                  data-label="autoCheckinBtnTurnOff"
+                >
+                  关闭自动签到
+                </button>
+              </div>
               <div class="btn-row" id="checkin-assist-row">
                 <button
                   type="button"

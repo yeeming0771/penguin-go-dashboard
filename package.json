@@ -1,6 +1,6 @@
 {
   "name": "@penguinharness/penguin-go-dashboard",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Real-time Penguin Go balance dashboard (General Balance, Google Dedicated Balance, Today's Consumed Quota) and Daily Check-in for PenguinHarness.",
   "keywords": [
     "penguin-plugin",

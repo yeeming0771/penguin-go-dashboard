@@ -12,6 +12,7 @@ export type CheckinRecord = {
   googleCreditAmount: number;
   alreadyClaimed: boolean;
   source: "web-session" | "browser-tab";
+  auto?: boolean;
 };
 
 export type UpstreamSnapshot = {
@@ -68,6 +69,11 @@ type StoredState = {
   sessionCookie?: string;
   apiKey?: string;
   autoRefreshSeconds?: number;
+  autoCheckinEnabled?: boolean;
+  autoCheckinLastAttemptDate?: string;
+  autoCheckinLastRunAt?: string;
+  autoCheckinLastStatus?: "success" | "already_claimed" | "waiting_session" | "error";
+  autoCheckinLastMessage?: string;
   upstream?: UpstreamSnapshot | null;
   localBridge?: LocalBridgeData | null;
   checkinHistory?: CheckinRecord[];
@@ -394,15 +400,191 @@ export default {
           return next;
         }
 
+        function isClaimedToday(state: StoredState, today = beijingDate()): boolean {
+          const history = Array.isArray(state.checkinHistory) ? state.checkinHistory : [];
+          const todayRecord = history.find((r) => r.date === today) ?? null;
+          const upstream = state.upstream ?? null;
+          return (
+            Boolean(
+              upstream?.dailyCheckin?.date === today && upstream?.dailyCheckin?.claimedToday,
+            ) || Boolean(todayRecord)
+          );
+        }
+
+        async function tryServerAutoCheckin(
+          state: StoredState,
+          forceRetry = false,
+        ): Promise<{
+          ok: boolean;
+          date: string;
+          alreadyClaimed: boolean;
+          generalAmount: number;
+          googleCreditAmount: number;
+          source: "web-session";
+          auto: true;
+        } | null> {
+          if (state.autoCheckinEnabled === false) return null;
+          const today = beijingDate();
+
+          if (isClaimedToday(state, today)) {
+            if (state.autoCheckinLastAttemptDate !== today) {
+              state.autoCheckinLastAttemptDate = today;
+              state.autoCheckinLastRunAt = new Date().toISOString();
+              state.autoCheckinLastStatus = "already_claimed";
+              state.autoCheckinLastMessage = "今日已完成签到";
+            }
+            return null;
+          }
+
+          if (!state.sessionCookie?.trim()) {
+            state.autoCheckinLastStatus = "waiting_session";
+            state.autoCheckinLastMessage = "等待连接网页登录态后自动签到";
+            return null;
+          }
+
+          // Throttle repeated attempts on the same day if a recent attempt failed within 5 minutes
+          if (
+            !forceRetry &&
+            state.autoCheckinLastAttemptDate === today &&
+            state.autoCheckinLastRunAt
+          ) {
+            const elapsedMs = Date.now() - Date.parse(state.autoCheckinLastRunAt);
+            if (Number.isFinite(elapsedMs) && elapsedMs < 5 * 60 * 1000) {
+              return null;
+            }
+          }
+
+          const origin = (state.origin || DEFAULT_ORIGIN).replace(/\/+$/, "");
+          state.autoCheckinLastAttemptDate = today;
+          state.autoCheckinLastRunAt = new Date().toISOString();
+
+          const sessionInfo = await fetchWebSessionData(origin, state.sessionCookie);
+          if (!sessionInfo.ok || !sessionInfo.csrfToken || !sessionInfo.snapshot) {
+            state.autoCheckinLastStatus = "error";
+            state.autoCheckinLastMessage =
+              sessionInfo.error || "网页登录态已失效，请重新登录";
+            return null;
+          }
+
+          if (
+            sessionInfo.snapshot.dailyCheckin?.date === today &&
+            sessionInfo.snapshot.dailyCheckin?.claimedToday
+          ) {
+            state.upstream = sessionInfo.snapshot;
+            state.autoCheckinLastStatus = "already_claimed";
+            state.autoCheckinLastMessage = "今日已完成签到";
+            return null;
+          }
+
+          const checkinRes = await fetchJsonWithCookie(
+            origin,
+            "/api/me/daily-checkin",
+            state.sessionCookie,
+            {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                "x-csrf-token": sessionInfo.csrfToken,
+              },
+              body: JSON.stringify({}),
+            },
+          );
+
+          if (!checkinRes.ok || !isRecord(checkinRes.data)) {
+            const errMsg =
+              isRecord(checkinRes.data) && typeof checkinRes.data.message === "string"
+                ? checkinRes.data.message
+                : isRecord(checkinRes.data) &&
+                    isRecord(checkinRes.data.error) &&
+                    typeof checkinRes.data.error.message === "string"
+                  ? checkinRes.data.error.message
+                  : `自动签到返回 HTTP ${checkinRes.status}`;
+            state.autoCheckinLastStatus = "error";
+            state.autoCheckinLastMessage = errMsg;
+            return null;
+          }
+
+          const data = checkinRes.data;
+          const date = typeof data.date === "string" ? data.date : today;
+          const alreadyClaimed = Boolean(data.alreadyClaimed);
+          const generalAmount = Number(data.generalAmount ?? 0);
+          const googleCreditAmount = Number(data.googleCreditAmount ?? 0);
+
+          const refreshed = await fetchWebSessionData(origin, state.sessionCookie);
+          if (refreshed.ok && refreshed.snapshot) {
+            state.upstream = refreshed.snapshot;
+          } else {
+            state.upstream = sessionInfo.snapshot;
+          }
+
+          if (state.upstream) {
+            state.upstream.dailyCheckin = {
+              date,
+              claimedToday: true,
+              config: state.upstream.dailyCheckin?.config ?? {
+                generalAmount,
+                googleCreditAmount,
+              },
+            };
+          }
+
+          const record: CheckinRecord = {
+            id: `${date}-${Date.now()}`,
+            date,
+            claimedAt: new Date().toISOString(),
+            generalAmount,
+            googleCreditAmount,
+            alreadyClaimed,
+            source: "web-session",
+            auto: true,
+          };
+
+          const history = Array.isArray(state.checkinHistory) ? [...state.checkinHistory] : [];
+          const filtered = history.filter((item) => item.date !== date);
+          state.checkinHistory = [record, ...filtered].slice(0, 60);
+
+          state.autoCheckinLastStatus = alreadyClaimed ? "already_claimed" : "success";
+          state.autoCheckinLastMessage = alreadyClaimed
+            ? "今日已完成签到"
+            : `自动签到成功 (+¥${generalAmount} 通用 / +¥${googleCreditAmount} Google)`;
+
+          return {
+            ok: true,
+            date,
+            alreadyClaimed,
+            generalAmount,
+            googleCreditAmount,
+            source: "web-session",
+            auto: true,
+          };
+        }
+
+        // Background daemon check every 10 minutes + initial startup check after 3s
+        const runBackgroundAutoCheckin = () => {
+          void serialize(async () => {
+            const state = readState();
+            if (state.autoCheckinEnabled === false) return;
+            if (isClaimedToday(state)) return;
+            if (!state.sessionCookie?.trim()) return;
+            const res = await tryServerAutoCheckin(state, false);
+            if (res) {
+              await host.setState(state);
+            }
+          });
+        };
+
+        const startupTimer = setTimeout(runBackgroundAutoCheckin, 3_000);
+        startupTimer.unref?.();
+        const periodicTimer = setInterval(runBackgroundAutoCheckin, 10 * 60 * 1000);
+        periodicTimer.unref?.();
+
         function buildPublicPayload(state: StoredState, extra: Record<string, unknown> = {}) {
           const today = beijingDate();
           const history = Array.isArray(state.checkinHistory) ? state.checkinHistory : [];
           const todayRecord = history.find((r) => r.date === today) ?? null;
           const upstream = state.upstream ?? null;
-          const claimedToday =
-            Boolean(
-              upstream?.dailyCheckin?.date === today && upstream?.dailyCheckin?.claimedToday,
-            ) || Boolean(todayRecord);
+          const claimedToday = isClaimedToday(state, today);
+          const autoEnabled = state.autoCheckinEnabled !== false;
 
           return {
             today,
@@ -431,11 +613,26 @@ export default {
               config: upstream?.dailyCheckin?.config ?? null,
               history: history.slice(0, 30),
             },
+            autoCheckin: {
+              enabled: autoEnabled,
+              lastAttemptDate: state.autoCheckinLastAttemptDate ?? null,
+              lastRunAt: state.autoCheckinLastRunAt ?? null,
+              lastStatus: claimedToday
+                ? state.autoCheckinLastStatus === "success"
+                  ? "success"
+                  : "already_claimed"
+                : state.autoCheckinLastStatus ?? (state.sessionCookie?.trim() ? null : "waiting_session"),
+              lastMessage: state.autoCheckinLastMessage ?? null,
+            },
             ...extra,
           };
         }
 
         return {
+          close() {
+            clearTimeout(startupTimer);
+            clearInterval(periodicTimer);
+          },
           api: {
             main: {
               async handle(req) {
@@ -550,17 +747,21 @@ export default {
                       }
                     }
 
+                    // 6. Attempt automatic daily check-in if enabled and not yet claimed today
+                    const autoCheckinResult = await tryServerAutoCheckin(state, false);
+
                     await host.setState(state);
                     return {
                       body: buildPublicPayload(state, {
                         syncedAt: new Date().toISOString(),
                         upstreamError,
+                        ...(autoCheckinResult ? { autoCheckinResult } : {}),
                       }),
                     };
                   });
                 }
 
-                // POST /config - save sessionCookie, apiKey, or autoRefreshSeconds
+                // POST /config - save sessionCookie, apiKey, autoRefreshSeconds, or autoCheckinEnabled
                 if (req.method === "POST" && req.path === "/config") {
                   return serialize(async () => {
                     const body = isRecord(req.body) ? req.body : {};
@@ -575,6 +776,10 @@ export default {
                     if (typeof body.autoRefreshSeconds === "number") {
                       const sec = Math.max(0, Math.min(300, Math.round(body.autoRefreshSeconds)));
                       state.autoRefreshSeconds = sec;
+                    }
+
+                    if (typeof body.autoCheckinEnabled === "boolean") {
+                      state.autoCheckinEnabled = body.autoCheckinEnabled;
                     }
 
                     let verifyError: string | null = null;
@@ -632,11 +837,17 @@ export default {
                       }
                     }
 
+                    const autoCheckinResult =
+                      state.autoCheckinEnabled !== false
+                        ? await tryServerAutoCheckin(state, true)
+                        : null;
+
                     await host.setState(state);
                     return {
                       body: buildPublicPayload(state, {
                         verifiedSource,
                         verifyError,
+                        ...(autoCheckinResult ? { autoCheckinResult } : {}),
                       }),
                     };
                   });
@@ -686,6 +897,7 @@ export default {
                     // Case 1: The frontend already executed POST /api/me/daily-checkin inside the built-in browser tab
                     if (isRecord(body.browserCheckin)) {
                       const bc = body.browserCheckin;
+                      const isAuto = Boolean(body.auto);
                       const date = typeof bc.date === "string" ? bc.date : today;
                       const alreadyClaimed = Boolean(bc.alreadyClaimed);
                       const generalAmount = Number(bc.generalAmount ?? 0);
@@ -699,10 +911,22 @@ export default {
                         googleCreditAmount,
                         alreadyClaimed,
                         source: "browser-tab",
+                        auto: isAuto,
                       };
 
                       const filtered = history.filter((item) => item.date !== date);
                       state.checkinHistory = [record, ...filtered].slice(0, 60);
+
+                      if (isAuto) {
+                        state.autoCheckinLastAttemptDate = date;
+                        state.autoCheckinLastRunAt = new Date().toISOString();
+                        state.autoCheckinLastStatus = alreadyClaimed
+                          ? "already_claimed"
+                          : "success";
+                        state.autoCheckinLastMessage = alreadyClaimed
+                          ? "今日已完成签到"
+                          : `自动签到成功 (+¥${generalAmount} 通用 / +¥${googleCreditAmount} Google)`;
+                      }
 
                       if (state.upstream) {
                         state.upstream = {
@@ -729,6 +953,7 @@ export default {
                             generalAmount,
                             googleCreditAmount,
                             source: "browser-tab",
+                            auto: isAuto,
                           },
                         }),
                       };

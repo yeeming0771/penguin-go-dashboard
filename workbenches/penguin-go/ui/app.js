@@ -449,6 +449,33 @@ function renderAll(state, localData) {
     ? S.checkedInBtn
     : S.dailyCheckinCardTitle;
 
+  // Auto Daily Check-in Bar
+  const autoCheckin = state?.autoCheckin ?? { enabled: true };
+  const autoEnabled = autoCheckin.enabled !== false;
+  if ($("auto-checkin-badge")) {
+    $("auto-checkin-badge").textContent = autoEnabled
+      ? S.autoCheckinOnBadge
+      : S.autoCheckinOffBadge;
+    $("auto-checkin-badge").className = autoEnabled ? "badge badge-green" : "badge badge-muted";
+  }
+  if ($("auto-checkin-toggle-btn")) {
+    $("auto-checkin-toggle-btn").setAttribute("aria-checked", String(autoEnabled));
+    $("auto-checkin-toggle-btn").textContent = autoEnabled
+      ? S.autoCheckinBtnTurnOff
+      : S.autoCheckinBtnTurnOn;
+  }
+  if ($("auto-checkin-desc")) {
+    if (!autoEnabled) {
+      $("auto-checkin-desc").textContent = S.autoCheckinOffDesc;
+    } else if (autoCheckin.lastMessage && autoCheckin.lastRunAt) {
+      $("auto-checkin-desc").textContent = `${S.autoCheckinOnDesc} · ${autoCheckin.lastMessage} (${formatTime(autoCheckin.lastRunAt)})`;
+    } else if (autoCheckin.lastMessage) {
+      $("auto-checkin-desc").textContent = `${S.autoCheckinOnDesc} · ${autoCheckin.lastMessage}`;
+    } else {
+      $("auto-checkin-desc").textContent = S.autoCheckinOnDesc;
+    }
+  }
+
   // 5. Runtime Status Strip
   const providerMeta = modelsInfo?.providers?.["penguin-go"];
   const maskedKey =
@@ -600,13 +627,19 @@ function renderAll(state, localData) {
         tdGoo.style.fontWeight = "600";
         tdGoo.textContent = `+¥${Number(rec.googleCreditAmount || 0).toFixed(2)}`;
         const tdStatus = document.createElement("td");
-        tdStatus.textContent = rec.alreadyClaimed ? "已领取" : "签到成功";
+        tdStatus.textContent = rec.alreadyClaimed
+          ? S.statusAlreadyClaimed
+          : rec.auto
+            ? S.statusAutoClaimed
+            : S.statusManualClaimed;
         tr.append(tdDate, tdGen, tdGoo, tdStatus);
         return tr;
       }),
     );
   }
 }
+
+let lastBrowserAutoAttemptAt = 0;
 
 async function syncAll(forceBalance = true) {
   if (isRefreshing) return;
@@ -652,6 +685,22 @@ async function syncAll(forceBalance = true) {
 
     const state = await apiFetch("../api/sync", "POST", syncBody);
     renderAll(state, localData);
+
+    // If the server just performed an automatic daily check-in during this sync, notify the user
+    if (state?.autoCheckinResult && !state.autoCheckinResult.alreadyClaimed) {
+      showToast(formatCheckinRewardToast(state.autoCheckinResult, true), "success");
+    } else if (
+      state?.autoCheckin?.enabled !== false &&
+      !state?.dailyCheckin?.claimedToday &&
+      browserProbe?.loggedIn &&
+      Date.now() - lastBrowserAutoAttemptAt > 180_000
+    ) {
+      // If a built-in browser tab is logged in and today is not yet claimed, run auto check-in
+      lastBrowserAutoAttemptAt = Date.now();
+      setTimeout(() => {
+        void handleDailyCheckin({ isAuto: true });
+      }, 200);
+    }
   } catch (err) {
     showToast(err.message || "同步失败", "danger");
   } finally {
@@ -685,12 +734,13 @@ function scheduleNextRefresh() {
  * 1. If a logged-in go.penguin.ooo tab exists in the built-in browser, executes POST /api/me/daily-checkin
  *    directly in that tab with its CSRF token and syncs the result + updated balances.
  * 2. Otherwise calls POST ../api/checkin on our Workbench backend (which uses saved sessionCookie).
- * 3. If no web session is connected yet, opens the built-in browser login modal and auto-checks in upon login.
+ * 3. If no web session is connected yet (and not silent auto-run), opens the built-in browser login modal.
  */
-async function handleDailyCheckin() {
+async function handleDailyCheckin(options = {}) {
+  const isAuto = Boolean(options?.isAuto);
   if (isCheckingIn) return;
   if (latestState?.dailyCheckin?.claimedToday) {
-    showToast(S.checkinAlreadyTitle, "success");
+    if (!isAuto) showToast(S.checkinAlreadyTitle, "success");
     return;
   }
 
@@ -731,20 +781,25 @@ async function handleDailyCheckin() {
       if (outcome?.ok && outcome.data) {
         const state = await apiFetch("../api/checkin", "POST", {
           browserCheckin: outcome.data,
+          auto: isAuto,
         });
         await syncAll(true);
         const r = state.checkinResult;
-        showToast(formatCheckinRewardToast(r), "success");
+        showToast(formatCheckinRewardToast(r, isAuto), "success");
         return;
       }
     }
 
     // Step 2: Try Workbench server-side sessionCookie check-in
-    const state = await apiFetch("../api/checkin", "POST", {});
+    const state = await apiFetch("../api/checkin", "POST", { auto: isAuto });
     await syncAll(true);
     const r = state.checkinResult;
-    showToast(formatCheckinRewardToast(r), "success");
+    showToast(formatCheckinRewardToast(r, isAuto), "success");
   } catch (err) {
+    if (isAuto) {
+      // Do not pop up login modal unprompted during background auto-checkin
+      return;
+    }
     if (err.code === "web_session_required" || err.status === 401) {
       showToast(err.message, "attention");
       void openBuiltinBrowserAndWatch(true);
@@ -757,8 +812,9 @@ async function handleDailyCheckin() {
   }
 }
 
-function formatCheckinRewardToast(r) {
-  if (!r) return S.checkinSuccessTitle;
+function formatCheckinRewardToast(r, isAuto = false) {
+  const title = isAuto || r?.auto ? S.autoCheckinSuccessTitle : S.checkinSuccessTitle;
+  if (!r) return title;
   if (r.alreadyClaimed) return S.checkinAlreadyTitle;
   const rewards = [];
   if (Number(r.generalAmount) > 0) {
@@ -767,9 +823,7 @@ function formatCheckinRewardToast(r) {
   if (Number(r.googleCreditAmount) > 0) {
     rewards.push(`¥${r.googleCreditAmount} ${S.googleBalanceTitle}`);
   }
-  return rewards.length > 0
-    ? `${S.checkinSuccessTitle} +${rewards.join(" + ")}`
-    : S.checkinSuccessTitle;
+  return rewards.length > 0 ? `${title} +${rewards.join(" + ")}` : title;
 }
 
 /**
@@ -1183,6 +1237,35 @@ $("toggle-settings-btn").onclick = () => {
 $("header-checkin-btn").onclick = () => void handleDailyCheckin();
 $("card-checkin-btn").onclick = () => void handleDailyCheckin();
 $("hero-checkin-btn").onclick = () => void handleDailyCheckin();
+
+if ($("auto-checkin-toggle-btn")) {
+  $("auto-checkin-toggle-btn").onclick = async () => {
+    const currentEnabled = latestState?.autoCheckin?.enabled !== false;
+    const nextEnabled = !currentEnabled;
+    $("auto-checkin-toggle-btn").disabled = true;
+    try {
+      const state = await apiFetch("../api/config", "POST", {
+        autoCheckinEnabled: nextEnabled,
+      });
+      renderAll(state, null);
+      if (state?.autoCheckinResult && !state.autoCheckinResult.alreadyClaimed) {
+        showToast(formatCheckinRewardToast(state.autoCheckinResult, true), "success");
+      } else {
+        showToast(
+          nextEnabled ? S.autoCheckinEnabledToast : S.autoCheckinDisabledToast,
+          nextEnabled ? "success" : "attention",
+        );
+      }
+      if (nextEnabled && !state?.dailyCheckin?.claimedToday) {
+        void syncAll(true);
+      }
+    } catch (err) {
+      showToast(err.message || "更新自动签到设置失败", "danger");
+    } finally {
+      $("auto-checkin-toggle-btn").disabled = false;
+    }
+  };
+}
 
 $("google-sync-btn").onclick = () => {
   if (latestState?.auth?.webSessionConnected) {
